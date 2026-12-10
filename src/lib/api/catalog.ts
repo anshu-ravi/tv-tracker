@@ -63,7 +63,7 @@ async function upsertTitleRow(
         release_status: title.releaseStatus ?? null,
         is_running: title.isRunning,
         total_episodes: title.totalEpisodes ?? null,
-        next_episode_air_date: title.nextEpisodeAirDate ?? null,
+        tmdb_next_episode_air_date: title.nextEpisodeAirDate ?? null,
         next_episode_label: title.nextEpisodeLabel ?? null,
       },
       { onConflict: "source,source_id,source_namespace" },
@@ -116,7 +116,7 @@ async function upsertTitleAndEpisodes(
       absolute_number: ep.absoluteNumber ?? null,
       ...(hasName ? { name: ep.name ?? null } : {}),
       ...(hasOverview ? { overview: ep.overview ?? null } : {}),
-      air_date: ep.airDate ?? null,
+      tmdb_air_date: ep.airDate ?? null,
       still_url: ep.stillUrl ?? null,
       runtime: ep.runtime ?? null,
     }));

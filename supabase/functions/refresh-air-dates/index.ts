@@ -69,6 +69,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { shouldSkipRefresh } from "./mediaTypeGuard.ts";
 import { getAnimeFillerData } from "./animefillerlist.ts";
+import { episodeKey, matchTvmazeDates, type TvmazeEpisode } from "./tvmaze.ts";
 
 // ---- types mirroring the app's catalog (src/lib/types.ts, snake_case) -------
 
@@ -82,6 +83,8 @@ interface TitleRow {
   source_id: string;
   media_type: MediaType;
   title: string;
+  tvmaze_id: number | null;
+  tvmaze_checked_at: string | null;
   // Catalog episode count (seasons > 0); set only for the "all" scope.
   episode_count: number | null;
 }
@@ -93,9 +96,11 @@ interface EpisodeUpsert {
   absolute_number: number | null;
   name: string | null;
   overview: string | null;
-  air_date: string | null;
+  tmdb_air_date: string | null;
   still_url: string | null;
   runtime: number | null;
+  // TV-only; set on every episode in the batch or none (see applyTvmazeData).
+  tvmaze_air_date?: string | null;
   // Anime-only, and only ever added to every episode object in a title's
   // batch at once (see applyFillerData) — never added to some and omitted
   // from others in the same upsert call, since PostgREST needs a consistent
@@ -105,7 +110,7 @@ interface EpisodeUpsert {
 }
 
 interface NextEpisodeUpdate {
-  next_episode_air_date: string | null;
+  tmdb_next_episode_air_date: string | null;
   next_episode_label: string | null;
 }
 
@@ -156,6 +161,7 @@ interface TmdbTv {
     season_number: number;
     episode_number: number;
   } | null;
+  external_ids?: { imdb_id: string | null; tvdb_id: number | null };
 }
 
 interface TmdbEpisode {
@@ -176,20 +182,24 @@ async function refreshTvTitle(
   storedEpisodeCount: number | null,
 ): Promise<{
   next: NextEpisodeUpdate;
+  nextKey: string | null;
+  externalIds: TmdbTv["external_ids"];
   episodes: EpisodeUpsert[];
   isRunning: boolean;
   skippedEpisodes: boolean;
 }> {
-  const tv = await tmdbFetch<TmdbTv>(`/tv/${row.source_id}`);
+  const tv = await tmdbFetch<TmdbTv>(`/tv/${row.source_id}?append_to_response=external_ids`);
   const next = tv.next_episode_to_air;
+  const nextKey = next ? episodeKey(next.season_number, next.episode_number) : null;
+  const externalIds = tv.external_ids;
 
   // Guard finales/ended shows: no upcoming episode → NULL, never "null".
   const nextUpdate: NextEpisodeUpdate = next
     ? {
-        next_episode_air_date: next.air_date ?? null,
+        tmdb_next_episode_air_date: next.air_date ?? null,
         next_episode_label: `S${next.season_number} E${next.episode_number}`,
       }
-    : { next_episode_air_date: null, next_episode_label: null };
+    : { tmdb_next_episode_air_date: null, next_episode_label: null };
 
   // Full refresh: every real season (skip specials in season 0), not just the
   // one containing the next airing episode. This is what let a show's entire
@@ -204,7 +214,7 @@ async function refreshTvTitle(
   if (storedEpisodeCount !== null && !isRunning) {
     const tmdbCount = realSeasons.reduce((n, s) => n + s.episode_count, 0);
     if (tmdbCount === storedEpisodeCount) {
-      return { next: nextUpdate, episodes: [], isRunning, skippedEpisodes: true };
+      return { next: nextUpdate, nextKey, externalIds, episodes: [], isRunning, skippedEpisodes: true };
     }
   }
 
@@ -227,7 +237,7 @@ async function refreshTvTitle(
         absolute_number: row.media_type === "anime" ? absoluteCounter : null,
         name: e.name,
         overview: e.overview,
-        air_date: e.air_date || null,
+        tmdb_air_date: e.air_date || null,
         still_url: tmdbImg(e.still_path),
         runtime: e.runtime,
       });
@@ -236,10 +246,80 @@ async function refreshTvTitle(
 
   return {
     next: nextUpdate,
+    nextKey,
+    externalIds,
     episodes,
     isRunning,
     skippedEpisodes: false,
   };
+}
+
+// ---- TVmaze release dates (tv only) ------------------------------------------
+
+const TVMAZE_BASE = "https://api.tvmaze.com";
+const TVMAZE_RECHECK_MS = 7 * 24 * 60 * 60 * 1000;
+
+// Returns null on 404; one retry on 429 (TVmaze allows 20 calls per 10s).
+async function tvmazeFetch<T>(path: string): Promise<T | null> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const res = await fetch(`${TVMAZE_BASE}${path}`, { headers: { accept: "application/json" } });
+    if (res.status === 404) return null;
+    if (res.status === 429 && attempt === 0) {
+      await new Promise((r) => setTimeout(r, 10_000));
+      continue;
+    }
+    if (!res.ok) throw new Error(`TVmaze ${path} failed: ${res.status}`);
+    return res.json() as Promise<T>;
+  }
+  throw new Error(`TVmaze ${path} still rate-limited`);
+}
+
+async function lookupTvmazeId(ids: TmdbTv["external_ids"]): Promise<number | null> {
+  if (ids?.imdb_id) {
+    const show = await tvmazeFetch<{ id: number }>(`/lookup/shows?imdb=${encodeURIComponent(ids.imdb_id)}`);
+    if (show) return show.id;
+  }
+  if (ids?.tvdb_id) {
+    const show = await tvmazeFetch<{ id: number }>(`/lookup/shows?thetvdb=${ids.tvdb_id}`);
+    if (show) return show.id;
+  }
+  return null;
+}
+
+// Sets tvmaze_air_date on every episode (mutating in place) and returns the
+// titles patch. On any failure returns null and touches nothing, so a TVmaze
+// outage never wipes dates already stored.
+async function applyTvmazeData(
+  row: TitleRow,
+  externalIds: TmdbTv["external_ids"],
+  nextKey: string | null,
+  episodes: EpisodeUpsert[],
+): Promise<Record<string, unknown> | null> {
+  try {
+    const patch: Record<string, unknown> = {};
+    let tvmazeId = row.tvmaze_id;
+    if (tvmazeId == null) {
+      const checkedAt = row.tvmaze_checked_at ? Date.parse(row.tvmaze_checked_at) : 0;
+      if (Date.now() - checkedAt < TVMAZE_RECHECK_MS) return null;
+      tvmazeId = await lookupTvmazeId(externalIds);
+      patch.tvmaze_checked_at = new Date().toISOString();
+      if (tvmazeId == null) return patch;
+      patch.tvmaze_id = tvmazeId;
+    }
+
+    const tvmazeEpisodes = await tvmazeFetch<TvmazeEpisode[]>(`/shows/${tvmazeId}/episodes`);
+    if (!tvmazeEpisodes) throw new Error(`TVmaze show ${tvmazeId} not found`);
+
+    const dates = matchTvmazeDates(episodes, tvmazeEpisodes);
+    for (const ep of episodes) {
+      ep.tvmaze_air_date = dates.get(episodeKey(ep.season_number, ep.episode_number)) ?? null;
+    }
+    patch.tvmaze_next_episode_air_date = nextKey ? (dates.get(nextKey) ?? null) : null;
+    return patch;
+  } catch (err) {
+    console.error(`TVmaze lookup failed for "${row.title}":`, err);
+    return null;
+  }
 }
 
 // ---- filler data (anime only) ------------------------------------------------
@@ -316,13 +396,19 @@ async function refreshOne(row: TitleRow, summary: RunSummary): Promise<void> {
         ? await applyFillerData(row, result.episodes)
         : null;
 
+    const tvmazeUpdate =
+      row.media_type === "tv" && result.episodes.length > 0
+        ? await applyTvmazeData(row, result.externalIds, result.nextKey, result.episodes)
+        : null;
+
     const { error: updateError } = await supabase
       .from("titles")
       .update({
-        next_episode_air_date: result.next.next_episode_air_date,
+        tmdb_next_episode_air_date: result.next.tmdb_next_episode_air_date,
         next_episode_label: result.next.next_episode_label,
         is_running: result.isRunning,
         ...(fillerUpdate ?? {}),
+        ...(tvmazeUpdate ?? {}),
       })
       .eq("id", row.id);
     if (updateError) throw new Error(`titles update failed: ${updateError.message}`);
@@ -404,11 +490,13 @@ async function recordRun(
 
 // ---- entrypoint ---------------------------------------------------------------
 
-// Parses the request body into a scope. Empty/absent/unparseable body ->
-// "all" (fail safe — the wider sweep). An explicit but unrecognised scope
-// value returns null so the caller can reject it with 400 rather than
-// silently running "all".
-async function parseScope(req: Request): Promise<Scope | null> {
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// Parses the request body into a scope, or a single titleId (posted by the
+// new-title trigger). Empty/absent/unparseable body -> "all" (fail safe — the
+// wider sweep). An explicit but unrecognised scope or a malformed titleId
+// returns null so the caller can reject it with 400.
+async function parseScope(req: Request): Promise<Scope | { titleId: string } | null> {
   let raw: string;
   try {
     raw = await req.text();
@@ -422,6 +510,11 @@ async function parseScope(req: Request): Promise<Scope | null> {
     body = JSON.parse(raw);
   } catch {
     return "all";
+  }
+
+  if (body !== null && typeof body === "object" && "titleId" in body) {
+    const titleId = (body as { titleId?: unknown }).titleId;
+    return typeof titleId === "string" && UUID_RE.test(titleId) ? { titleId } : null;
   }
 
   if (
@@ -443,12 +536,14 @@ Deno.serve(async (req: Request) => {
 
   if (scope === null) {
     return new Response(
-      JSON.stringify({ ok: false, error: "invalid scope: must be \"running\" or \"all\"" }),
+      JSON.stringify({
+        ok: false,
+        error: "invalid body: scope must be \"running\" or \"all\", or titleId a uuid",
+      }),
       { status: 400, headers: { "content-type": "application/json" } },
     );
   }
 
-  const startedAt = new Date().toISOString();
   const summary: RunSummary = {
     processed: 0,
     updated: 0,
@@ -457,10 +552,35 @@ Deno.serve(async (req: Request) => {
     errors: [],
   };
 
+  // Single-title run from the new-title trigger: no user_titles join (the
+  // tracking row may not exist yet) and no refresh_runs row.
+  if (typeof scope === "object") {
+    const { data: row, error } = await supabase
+      .from("titles")
+      .select("id, source, source_id, media_type, title, tvmaze_id, tvmaze_checked_at")
+      .eq("id", scope.titleId)
+      .maybeSingle();
+    if (error || !row) {
+      return new Response(
+        JSON.stringify({ ok: false, error: error?.message ?? "title not found" }),
+        { status: error ? 500 : 404, headers: { "content-type": "application/json" } },
+      );
+    }
+    await refreshOne({ ...(row as Omit<TitleRow, "episode_count">), episode_count: null }, summary);
+    console.log(`refresh-air-dates: titleId=${scope.titleId} errors=${summary.errors.length}`);
+    return new Response(JSON.stringify({ ok: summary.errors.length === 0, ...summary }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }
+
+  const startedAt = new Date().toISOString();
+
   // Tracked titles (any account, any status), via an inner join on
   // user_titles. A `.in("id", [...])` list of every tracked id overflowed the
   // gateway's URL limit once tracking passed ~400 titles.
-  const columns = "id, source, source_id, media_type, title, user_titles!inner(title_id)";
+  const columns =
+    "id, source, source_id, media_type, title, tvmaze_id, tvmaze_checked_at, user_titles!inner(title_id)";
   let titlesQuery = supabase
     .from("titles")
     .select(scope === "all" ? `${columns}, episodes(count)` : columns);
