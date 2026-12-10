@@ -23,6 +23,15 @@ Things that were tried, measured or ruled out, kept here so nobody retries them 
 - Edge Function secrets (`supabase secrets set`) and the service-role key in Vault are separate stores from the app's `.env` files. Setting one doesn't set the other.
 - A failed animefillerlist fetch must leave existing filler data alone. Writing `filler_available = false` after a network hiccup would wipe tags until the next good run.
 
+## Release dates
+
+- **TMDB's episode `air_date` is the US release day, with no time.** Apple TV shows that drop Tuesday evening US time are Wednesday in Europe, so the app was a day early (Stick S2E7 showed Dec 8, released Dec 9). TVmaze lists streaming episodes on the day the service publishes, and gives broadcast episodes a real timestamp, so it fixes both cases.
+- **Rejected: an automatic +1 day for US shows.** It's a guess, and it would be wrong for US shows that release in the US morning.
+- **Trakt wasn't tried.** Its API needs a key and its site blocks automated reads. Revisit only if exact release times matter, not just the day.
+- **Streaming episodes in TVmaze have no `airtime` and a placeholder `airstamp`** (12:00 UTC for Apple, noon New York for Hulu), so only `airdate` is trusted for them. Broadcast episodes convert `airstamp` to Europe/Madrid, the household timezone.
+- **A TVmaze date more than 2 days from TMDB's is dropped.** That's a numbering mismatch, not a timezone shift. Anime is skipped entirely: TMDB numbers long runs as one season (Apothecary Diaries S1E59) where TVmaze uses S3E11.
+- **`air_date` is a generated column, not overwritten in place.** About 14 files and 7 SQL functions read it, while only three places write it; and the app's add/refresh path would otherwise overwrite the TVmaze date with TMDB's until the next nightly run.
+
 ## Friends
 
 - **Friends read each other's data only through security-definer RPCs, never through RLS.** Almost every existing query (Home, Library, stats, the Home/stats RPCs, the recommendations pipeline) relies on RLS to return only the caller's rows, with only about a dozen explicit `user_id` filters. A "friends can select" policy on `user_titles` or `watched_episodes` would silently merge a friend's library into all of those. Tracking tables stay owner-only; friend-facing functions check the friendship and return a whitelist of fields. This is a deliberate exception to the "keep RPCs security invoker" rule, which still holds for the caller's own Home/stats RPCs.
