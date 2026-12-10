@@ -3,7 +3,7 @@
 Supabase Edge Function that refreshes `titles.next_episode_air_date` /
 `titles.next_episode_label` and does a full episode refresh (every real
 season, not just the one with the next airing episode) for titles the owner
-is tracking. Source of data: **TMDB only**. Anime was fully migrated off
+is tracking. Source of data: **TMDB**, plus **TVmaze** release dates for `media_type = 'tv'` (see "TVmaze release dates" below). Anime was fully migrated off
 AniList onto TMDB in session 3 (see CLAUDE.md); `media_type`
 stays `tv` vs `anime` in the row, but both are fetched from `/tv/{id}` and
 `/tv/{id}/season/{n}`, and anime rows get `absolute_number` recomputed so
@@ -21,6 +21,14 @@ columns. See the migration that added these columns
 three-state contract, and `applyFillerData` in `index.ts` for why a filler
 lookup failure never touches previously-stored values (conservative by
 design — see that function's comment).
+
+## TVmaze release dates
+
+For TV titles, after the TMDB episode fetch, the function finds the show on TVmaze (`/lookup/shows` by IMDb id, then TVDB id, taken from TMDB's `external_ids`; cached in `titles.tvmaze_id`, retried weekly when not found) and writes `episodes.tvmaze_air_date` and `titles.tvmaze_next_episode_air_date`. The app reads the generated `air_date` / `next_episode_air_date`, which prefer TVmaze and fall back to TMDB. Date rules live in `tvmaze.ts` (tested in `tests/lib/refreshAirDatesTvmaze.test.ts`). A failed TVmaze call leaves stored values alone.
+
+## Single-title runs
+
+A body of `{"titleId": "<uuid>"}` refreshes just that title, without the `user_titles` join and without a `refresh_runs` row. The `refresh_new_tv_title` trigger on `titles` posts this when a TV title is inserted or relabelled to TV, so new shows get TVmaze dates within seconds.
 
 ## Two scopes, two schedules
 
