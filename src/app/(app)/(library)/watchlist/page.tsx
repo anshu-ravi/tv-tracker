@@ -1,7 +1,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { getFavoriteTitleIds } from "@/lib/favorites";
 import { type PosterCardTitle } from "@/components/PosterCard";
-import WatchlistCarousel from "@/components/WatchlistCarousel";
+import WatchlistCarousels from "@/components/WatchlistCarousels";
 import type { DataSource, MediaType } from "@/lib/types";
 
 interface TitleRow {
@@ -14,6 +14,7 @@ interface TitleRow {
 }
 
 interface UserTitleRow {
+  added_at: string;
   titles: TitleRow | null;
 }
 
@@ -27,7 +28,7 @@ export default async function WatchlistPage() {
   const [{ data, error }, favoriteIds] = await Promise.all([
     supabase
       .from("user_titles")
-      .select("titles(id, title, poster_url, media_type, source, source_id)")
+      .select("added_at, titles(id, title, poster_url, media_type, source, source_id)")
       .eq("status", "watchlist"),
     getFavoriteTitleIds(supabase),
   ]);
@@ -36,7 +37,7 @@ export default async function WatchlistPage() {
 
   const rows = (data ?? []) as unknown as UserTitleRow[];
 
-  const titles: PosterCardTitle[] = rows
+  const titles: (PosterCardTitle & { addedAt: string })[] = rows
     .filter((r): r is UserTitleRow & { titles: TitleRow } => r.titles !== null)
     .map((r) => ({
       id: r.titles.id,
@@ -46,40 +47,12 @@ export default async function WatchlistPage() {
       source: r.titles.source,
       sourceId: r.titles.source_id,
       favorited: favoriteIds.has(r.titles.id),
+      addedAt: r.added_at,
     }));
-
-  const tvTitles = titles.filter((t) => t.mediaType === "tv");
-  const animeTitles = titles.filter((t) => t.mediaType === "anime");
-  const movieTitles = titles.filter((t) => t.mediaType === "movie");
 
   return (
     <div className="pb-6">
-      <h1 className="display mb-2 px-4 pt-4 text-2xl">Watchlist</h1>
-      {titles.length === 0 ? (
-        <p className="card-bold mx-4 px-4 py-8 text-center text-sm text-ink-soft">
-          Nothing saved yet. Add shows from Search.
-        </p>
-      ) : (
-        <>
-          <WatchlistCarousel
-            heading="TV"
-            titles={tvTitles}
-            isFirstSection={tvTitles.length > 0}
-          />
-          <WatchlistCarousel
-            heading="Anime"
-            titles={animeTitles}
-            isFirstSection={tvTitles.length === 0 && animeTitles.length > 0}
-          />
-          <WatchlistCarousel
-            heading="Movies"
-            titles={movieTitles}
-            isFirstSection={
-              tvTitles.length === 0 && animeTitles.length === 0 && movieTitles.length > 0
-            }
-          />
-        </>
-      )}
+      <WatchlistCarousels titles={titles} />
     </div>
   );
 }

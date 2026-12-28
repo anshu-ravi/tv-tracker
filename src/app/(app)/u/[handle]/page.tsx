@@ -21,7 +21,7 @@ import {
 } from "@/lib/friendProfile";
 import { compareLibraries, syncLabel } from "@/lib/tasteCompare";
 import CompareView from "@/components/CompareView";
-import { BUCKET_ORDER } from "@/components/BucketSection";
+import { BUCKET_ORDER } from "@/lib/buckets";
 import BackButton from "@/components/BackButton";
 import ProfileAvatar from "@/components/ProfileAvatar";
 import FriendshipButton from "@/components/FriendshipButton";
