@@ -1,7 +1,8 @@
 import { createClient } from "@/lib/supabase/server";
 import { getFavoriteTitleIds } from "@/lib/favorites";
-import BucketSection, { BUCKET_ORDER } from "@/components/BucketSection";
+import BucketSection from "@/components/BucketSection";
 import type { PosterCardTitle } from "@/components/PosterCard";
+import { BUCKET_ORDER } from "@/lib/buckets";
 import type { DataSource, MediaType, WatchStatus } from "@/lib/types";
 
 // Shared by the TV and Anime tabs — both are "all of this media_type, split
@@ -22,6 +23,7 @@ interface TitleRow {
 
 interface UserTitleRow {
   status: WatchStatus;
+  added_at: string;
   titles: TitleRow | null;
 }
 
@@ -47,7 +49,7 @@ export default async function BucketedGridPage({
     supabase
       .from("user_titles")
       .select(
-        "status, titles!inner(id, title, poster_url, media_type, source, source_id, is_running)",
+        "status, added_at, titles!inner(id, title, poster_url, media_type, source, source_id, is_running)",
       )
       .eq("titles.media_type", mediaType),
     getFavoriteTitleIds(supabase),
@@ -59,7 +61,7 @@ export default async function BucketedGridPage({
 
   const rows = (data ?? []) as unknown as UserTitleRow[];
 
-  const titlesByStatus: Record<WatchStatus, PosterCardTitle[]> = {
+  const titlesByStatus: Record<WatchStatus, (PosterCardTitle & { addedAt: string })[]> = {
     watchlist: [],
     watching: [],
     completed: [],
@@ -77,6 +79,7 @@ export default async function BucketedGridPage({
       sourceId: row.titles.source_id,
       favorited: favoriteIds.has(row.titles.id),
       isRunning: row.titles.is_running,
+      addedAt: row.added_at,
     });
   }
 
