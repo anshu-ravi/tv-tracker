@@ -77,6 +77,7 @@ Migrations are applied through the Supabase MCP tools (`apply_migration`), which
 - `lib/ratings.ts` — IMDb + Rotten Tomatoes ratings via OMDb, fetched live for the title detail screen (not stored in the DB).
 - `lib/watchSettings.ts` + the watch-provider functions in `lib/tmdb.ts` — "where to watch": TMDB's JustWatch-sourced subscription providers for a title, filtered to the user's services. Country and services are set at `/account/streaming` and stored in Auth `user_metadata` (`watch_region`, `watch_providers`); pages read them from the JWT, so the save route refreshes the session.
 - `lib/favorites.ts`, `lib/stats.ts`, `lib/useTitleActions.ts` — favorites/list helpers, stats aggregation, and the shared client-side hook behind card actions.
+- `lib/librarySort.ts` + `lib/useLibrarySort.ts` — the Library's Latest added / Name sort (`user_titles.added_at` or title). Each status bucket has its own default (Completed by name, the rest latest added); the choice is kept per status in `localStorage`, shared by every Library tab.
 - `lib/types.ts` — normalized shapes (`NormalizedTitle`, `NormalizedEpisode`) so catalog rows have one shape regardless of provider.
 - `lib/supabase/{client,server,middleware}.ts` + `src/proxy.ts` — browser and cookie-based server clients via `@supabase/ssr`.
 - `lib/api/` — server-side helpers backing the route handlers (e.g. catalog refresh/upsert).
