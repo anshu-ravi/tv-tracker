@@ -6,6 +6,7 @@ import { parseWatchSettings } from "@/lib/watchSettings";
 import { getMovieCredits, getMovieTitle, getTvCredits, getTvTitle } from "@/lib/tmdb";
 import { getAnimeFillerData, type EpisodeFiller } from "@/lib/animefillerlist";
 import { getMovieRatings, getTvRatings } from "@/lib/ratings";
+import { episodeRuntimeLabel } from "@/lib/episodeRuntime";
 import CastRow from "@/components/CastRow";
 import PreviewEpisodeList, { type PreviewSeasonGroup } from "@/components/PreviewEpisodeList";
 import RatingsStrip from "@/components/RatingsStrip";
@@ -174,7 +175,12 @@ export default async function PreviewPage({
   const year = title.firstAirDate ? title.firstAirDate.slice(0, 4) : null;
   const meta = [
     year,
-    mediaType === "movie" ? (runtimeMinutes ? `${runtimeMinutes} min` : null) : title.isRunning ? "Running" : "Ended",
+    mediaType === "movie"
+      ? runtimeMinutes
+        ? `${runtimeMinutes} min`
+        : null
+      : episodeRuntimeLabel(episodes.map((e) => e.runtime)),
+    mediaType === "movie" ? null : title.isRunning ? "Running" : "Ended",
     mediaType === "movie" ? null : mediaType === "anime" ? "Anime" : "TV",
   ]
     .filter(Boolean)
