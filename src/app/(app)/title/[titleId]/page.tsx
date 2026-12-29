@@ -5,6 +5,7 @@ import WhereToWatch, { WhereToWatchFallback } from "@/components/WhereToWatch";
 import { parseWatchSettings } from "@/lib/watchSettings";
 import { getMovieCredits, getTvCredits } from "@/lib/tmdb";
 import { getMovieRatings, getTvRatings } from "@/lib/ratings";
+import { episodeRuntimeLabel } from "@/lib/episodeRuntime";
 import CastRow from "@/components/CastRow";
 import EpisodeSection, { type SeasonGroup } from "@/components/EpisodeSection";
 import RatingsStrip from "@/components/RatingsStrip";
@@ -56,9 +57,7 @@ interface EpisodeRow {
   overview: string | null;
   filler_type: "canon" | "filler" | "mixed" | null;
   filler_name: string | null;
-  // Only ever set on a movie's single synthetic episode row (see
-  // supabase/migrations/20260812090000_movies_synthetic_episode.sql) — null
-  // for every TV/anime episode.
+  // Minutes. For a movie, the length of the film (its single synthetic row).
   runtime: number | null;
 }
 
@@ -241,7 +240,8 @@ export default async function TitleDetailPage({
   const typeLabel = isMovie ? null : title.media_type === "anime" ? "Anime" : "TV";
   const meta = [
     year,
-    isMovie ? (movieRuntime ? `${movieRuntime} min` : null) : title.is_running ? "Running" : "Ended",
+    isMovie ? (movieRuntime ? `${movieRuntime} min` : null) : episodeRuntimeLabel(episodes.map((e) => e.runtime)),
+    isMovie ? null : title.is_running ? "Running" : "Ended",
     typeLabel,
   ]
     .filter(Boolean)
