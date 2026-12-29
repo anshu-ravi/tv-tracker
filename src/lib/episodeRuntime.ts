@@ -7,8 +7,12 @@ export function typicalEpisodeMinutes(runtimes: (number | null | undefined)[]): 
   return known[Math.floor((known.length - 1) / 2)];
 }
 
-/** Hero meta label, e.g. "45 min/ep". */
+/** Hero meta label, e.g. "45 min", "1 hour" or "1 hour 15 min". */
 export function episodeRuntimeLabel(runtimes: (number | null | undefined)[]): string | null {
   const minutes = typicalEpisodeMinutes(runtimes);
-  return minutes ? `${minutes} min/ep` : null;
+  if (!minutes) return null;
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return `${hours} ${hours === 1 ? "hour" : "hours"}${rest ? ` ${rest} min` : ""}`;
 }

@@ -21,8 +21,14 @@ describe("typicalEpisodeMinutes", () => {
 });
 
 describe("episodeRuntimeLabel", () => {
-  it("labels the length as per episode", () => {
-    expect(episodeRuntimeLabel([45])).toBe("45 min/ep");
+  it("uses minutes under an hour", () => {
+    expect(episodeRuntimeLabel([56])).toBe("56 min");
+  });
+
+  it("switches to hours from 60 minutes", () => {
+    expect(episodeRuntimeLabel([60])).toBe("1 hour");
+    expect(episodeRuntimeLabel([75])).toBe("1 hour 15 min");
+    expect(episodeRuntimeLabel([120])).toBe("2 hours");
   });
 
   it("is null rather than a placeholder when unknown", () => {
